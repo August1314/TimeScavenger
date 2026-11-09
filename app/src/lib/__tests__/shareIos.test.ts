@@ -59,6 +59,22 @@ describe('shareAssetIos', () => {
     await expect(shareAssetIos('ph://JKL')).resolves.toBe('cancelled');
   });
 
+  it('SDK58 真实取消形态：shareAsync resolve（面板关闭一律 resolve）→ shared，调用侧静默', async () => {
+    mockInfo.mockResolvedValue({ localUri: 'file://x/IMG_4.JPG' } as any);
+    mockShare.mockResolvedValue(undefined);
+
+    await expect(shareAssetIos('ph://PQR')).resolves.toBe('shared');
+  });
+
+  it('无前缀 localIdentifier 原样查询（不剥不误伤）', async () => {
+    mockInfo.mockResolvedValue({ localUri: 'file://x/IMG_5.HEIC' } as any);
+    mockShare.mockResolvedValue(undefined);
+
+    await expect(shareAssetIos('ABC123')).resolves.toBe('shared');
+
+    expect(mockInfo).toHaveBeenCalledWith('ABC123', { shouldDownloadFromNetwork: false });
+  });
+
   it('重查后仍无本地文件 → failed', async () => {
     mockInfo
       .mockResolvedValueOnce({ localUri: undefined } as any)
