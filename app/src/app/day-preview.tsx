@@ -5,7 +5,6 @@ import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { runOnJS } from 'react-native-reanimated';
-import { Asset } from 'expo-media-library';
 import { LivePhotoView, type LivePhotoViewType } from 'expo-live-photo';
 import { C } from '../theme/colors';
 import { dayTitle } from '../lib/sameDay';
@@ -15,6 +14,7 @@ import { getLiveSource, type LiveSource } from '../lib/live';
 import { getAssetLocation } from '../lib/assets';
 import { placeParts } from '../lib/place';
 import { hapticSelect, hapticSuccess, hapticWarn } from '../lib/haptics';
+import { shareAssetIos } from '../lib/share.ios';
 import type { MediaRow } from '../db/repo';
 
 export default function DayPreviewScreen() {
@@ -24,7 +24,15 @@ export default function DayPreviewScreen() {
   const [liveSrc, setLiveSrc] = useState<LiveSource | null>(null);
   const [playing, setPlaying] = useState(false);
   const [fav, setFav] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const liveRef = useRef<LivePhotoViewType>(null);
+
+  const showToast = (s: string) => {
+    setToast(s);
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(null), 2200);
+  };
 
   useEffect(() => {
     if (!id) return;
@@ -62,16 +70,18 @@ export default function DayPreviewScreen() {
   };
 
   const doShare = async () => {
-    try {
-      if (Platform.OS === 'ios') {
-        const uri = await new Asset(id ?? '').getUri();
-        if (uri) await Share.share({ url: uri });
-      } else if (id) {
-        // Android localIdentifier 即 content:// URI，可直接分享
+    if (Platform.OS === 'ios') {
+      if (!id) return;
+      const r = await shareAssetIos(id, { onPreparing: () => showToast('正在准备…') });
+      if (r === 'failed') showToast('分享失败');
+      // cancelled / shared 静默
+    } else if (id) {
+      // Android localIdentifier 即 content:// URI，可直接分享
+      try {
         await Share.share({ url: id });
+      } catch {
+        // 用户取消
       }
-    } catch {
-      // 用户取消
     }
   };
 
@@ -148,6 +158,12 @@ export default function DayPreviewScreen() {
         </TouchableOpacity>
       </View>
 
+      {toast ? (
+        <View style={styles.toastWrap} pointerEvents="none">
+          <View style={styles.toast}><Text style={styles.toastText}>{toast}</Text></View>
+        </View>
+      ) : null}
+
       <Text style={styles.dismissHint}>下滑返回</Text>
     </View>
     </GestureDetector>
@@ -173,4 +189,7 @@ const styles = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center',
   },
   dismissHint: { color: 'rgba(255,255,255,0.3)', fontSize: 12, textAlign: 'center', paddingBottom: 18 },
+  toastWrap: { position: 'absolute', left: 0, right: 0, bottom: 150, alignItems: 'center' },
+  toast: { backgroundColor: 'rgba(30,30,40,0.85)', borderRadius: 16, paddingHorizontal: 14, paddingVertical: 8 },
+  toastText: { color: '#fff', fontSize: 13 },
 });
