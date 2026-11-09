@@ -15,6 +15,7 @@ import { placeName } from '../lib/place';
 import { formatTime } from '../lib/time';
 import { getSetting } from '../db/repo';
 import { setHapticsEnabled, hapticWarn, hapticSuccess, hapticMedium, hapticLight, hapticSelect } from '../lib/haptics';
+import { shareAssetIos } from '../lib/share.ios';
 import type { Category, MediaRow } from '../db/repo';
 
 export default function ReviewScreen() {
@@ -194,9 +195,18 @@ export default function ReviewScreen() {
         <RoundBtn
           light
           icon="share-outline"
-          onPress={() =>
-            Share.share({ message: '像刷短视频一样刷自己的照片 —— 拾光' }).catch(() => {})
-          }
+          onPress={() => {
+            // iOS 与 day-preview 一致：分享当前卡照片本体；安卓保持原推广文案分享不动
+            const id = deck.items[deck.index]?.id;
+            if (Platform.OS === 'ios') {
+              if (!id) return;
+              void shareAssetIos(id, { onPreparing: () => showToast('正在准备…') }).then((r) => {
+                if (r === 'failed') showToast('分享失败');
+              });
+            } else {
+              Share.share({ message: '像刷短视频一样刷自己的照片 —— 拾光' }).catch(() => {});
+            }
+          }}
         />
       </View>
 
