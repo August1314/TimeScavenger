@@ -16,6 +16,7 @@ import { setFavoriteSafe, getAssetLocation } from '../../../lib/assets';
 import { placeParts } from '../../../lib/place';
 import { formatTime } from '../../../lib/time';
 import { hapticWarn, hapticSuccess, hapticSelect, hapticMedium } from '../../../lib/haptics';
+import { shareAssetIos } from '../../../lib/share.ios';
 import type { MediaRow } from '../../../db/repo';
 
 export default function VideosHome() {
@@ -300,9 +301,15 @@ export default function VideosHome() {
             icon="share-outline"
             onPress={() => {
               const uri = cur?.localIdentifier ?? '';
-              if (uri && Platform.OS === 'ios') void Share.share({ url: uri }).catch(() => {});
+              if (!uri) return;
+              if (Platform.OS === 'ios') {
+                void shareAssetIos(uri, { onPreparing: () => showToast('正在准备…') }).then((r) => {
+                  if (r === 'failed') showToast('分享失败');
+                  // cancelled / shared 静默
+                });
+              }
               // Android localIdentifier 即 content:// URI，可直接分享
-              else if (uri) void Share.share({ url: uri }).catch(() => void Share.share({ message: uri }));
+              else void Share.share({ url: uri }).catch(() => void Share.share({ message: uri }));
             }}
           />
           <RoundIcon testID="video_delete" icon="trash-outline" onPress={() => void del()} />
