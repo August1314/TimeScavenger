@@ -18,8 +18,9 @@
       "package": "com.augustone.timescavenger",
       "versionCode": 1,
       "adaptiveIcon": {
-        "foregroundImage": "./assets/icon.png",
-        "backgroundColor": "#0a0a0f"
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png",
+        "backgroundColor": "#151520"
       },
       "permissions": [
         "android.permission.READ_MEDIA_IMAGES",
