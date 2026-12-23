@@ -5,6 +5,7 @@ dist/
 .DS_Store
 analysis/quliu.ipa
 analysis/extracted/
+*.apk
 .superpowers/
 app/ios/
 app/android/
