@@ -10,16 +10,17 @@ import { createDeck, deckReducer, type DeckAction, type DeckState } from '../lib
 import { nextGroup, markSeen } from '../lib/session';
 import { pendingQueue } from '../lib/deletion';
 import { setFavoriteSafe, getAssetLocation } from '../lib/assets';
+import { shareAssetAndroid } from '../lib/share';
 import { getLiveSource, type LiveSource } from '../lib/live';
 import { placeName } from '../lib/place';
 import { formatTime } from '../lib/time';
-import { getSetting } from '../db/repo';
+import { ALL_BUCKET, getSetting, type Category, type MediaRow } from '../db/repo';
 import { setHapticsEnabled, hapticWarn, hapticSuccess, hapticMedium, hapticLight, hapticSelect } from '../lib/haptics';
-import type { Category, MediaRow } from '../db/repo';
 
 export default function ReviewScreen() {
-  const params = useLocalSearchParams<{ category?: string }>();
+  const params = useLocalSearchParams<{ category?: string; bucket?: string }>();
   const category = (params.category ?? 'photo') as Category;
+  const bucket = params.bucket ?? ALL_BUCKET;
   const [rows, setRows] = useState<MediaRow[]>([]);
   const [deck, setDeck] = useState<DeckState | null>(null);
   const [timeFormat, setTimeFormat] = useState<'relative' | 'date'>('relative');
@@ -58,12 +59,12 @@ export default function ReviewScreen() {
       if (tf === 'date') setTimeFormat('date');
       const h = await getSetting('haptics');
       setHapticsEnabled(h !== 'off');
-      const g = await nextGroup(category);
+      const g = await nextGroup(category, bucket);
       setRows(g.items);
       const dta = (await getSetting('doubleTapAction')) === 'zoom' ? 'zoom' : 'favorite';
       setDeck(createDeck(g.items.map((r) => ({ id: r.localIdentifier, uri: r.localIdentifier })), dta));
     })();
-  }, [category]);
+  }, [category, bucket]);
 
   const rowById = useMemo(() => new Map(rows.map((r) => [r.localIdentifier, r])), [rows]);
 
@@ -73,6 +74,10 @@ export default function ReviewScreen() {
     deckRef.current = deck;
   }, [deck]);
 
+  // 被拒 swipe（如第一张右滑）时卡片已飞出但 index/card.id 不变，
+  // bump 该计数让 CardStack 把卡片弹回（否则空白卡死，真机 bug）
+  const [resetTick, setResetTick] = useState(0);
+
   const dispatch = (e: Parameters<typeof deckReducer>[1]) => {
     const prev = deckRef.current;
     if (!prev) return;
@@ -80,6 +85,7 @@ export default function ReviewScreen() {
     deckRef.current = state;
     setDeck(state);
     if (action) void run(action);
+    if (e.type === 'swipe' && state === prev) setResetTick((t) => t + 1);
   };
 
   // 一组刷完 → 有待删除项则自动进入确认页（原 app 闭环）
@@ -157,7 +163,7 @@ export default function ReviewScreen() {
   const progress = deck.items.length ? deck.index / deck.items.length : 0;
 
   const nextSet = async () => {
-    const g = await nextGroup(category);
+    const g = await nextGroup(category, bucket);
     setRows(g.items);
     setDeck(createDeck(g.items.map((r) => ({ id: r.localIdentifier, uri: r.localIdentifier }))));
     setHintVisible(true);
@@ -194,9 +200,18 @@ export default function ReviewScreen() {
         <RoundBtn
           light
           icon="share-outline"
-          onPress={() =>
-            Share.share({ message: '像刷短视频一样刷自己的照片 —— 拾光' }).catch(() => {})
-          }
+          onPress={() => {
+            const id = deck.items[deck.index]?.id;
+            if (!id) return;
+            // Android：分享当前卡照片本体（与 day-preview 分享一致）；iOS 推广文案分享不动
+            if (Platform.OS === 'android') {
+              void shareAssetAndroid(id, currentRow?.mediaType === 'video' ? 'video' : 'image').catch(
+                () => showToast('分享失败，请重试')
+              );
+            } else {
+              Share.share({ message: '像刷短视频一样刷自己的照片 —— 拾光' }).catch(() => {});
+            }
+          }}
         />
       </View>
 
@@ -228,6 +243,7 @@ export default function ReviewScreen() {
             testID="review_card"
             cards={deck.items}
             index={deck.index}
+            resetSignal={resetTick}
             live={currentRow?.mediaType === 'live'}
             liveSource={liveSrc && currentId && liveSrc.id === currentId ? liveSrc.src : null}
             badge={
@@ -289,7 +305,7 @@ export default function ReviewScreen() {
             <Text style={styles.timeText} numberOfLines={1}>
               {currentRow ? formatTime(currentRow.creationDate, timeFormat) : '未知时间'}
             </Text>
-            {place ? <Text style={styles.placeText} numberOfLines={1} ellipsizeMode="tail">{place}</Text> : null}
+            {place ? <Text style={styles.placeText} numberOfLines={1} ellipsizeMode="middle">{place}</Text> : null}
           </View>
           <TouchableOpacity
             style={styles.infoBtn}
@@ -331,7 +347,7 @@ const styles = StyleSheet.create({
     borderRadius: 14, paddingHorizontal: 10, paddingVertical: 5,
   },
   liveBadgeText: { color: '#fff', fontSize: 13, fontWeight: '600' },
-  placeText: { color: C.textDim, fontSize: 13 },
+  placeText: { color: C.textDim, fontSize: 13, flexShrink: 1 },
   feedbackRow: { minHeight: 34, paddingHorizontal: 20, alignItems: 'center', justifyContent: 'center' },
   hint: { color: 'rgba(255,255,255,0.4)', fontSize: 13 },
   toast: { backgroundColor: 'rgba(30,30,40,0.85)', borderRadius: 16, paddingHorizontal: 16, paddingVertical: 8 },
@@ -343,16 +359,20 @@ const styles = StyleSheet.create({
   roundBtn: {
     width: 56, height: 56, borderRadius: 28, backgroundColor: C.capsuleDark,
     alignItems: 'center', justifyContent: 'center',
+    // 长地址曾把两侧圆钮挤出屏幕（RN flexShrink 默认 0，胶囊不收缩）：钮固定尺寸禁缩
+    flexShrink: 0,
   },
   roundBtnLight: { backgroundColor: C.capsuleLight },
   timeCapsule: {
     flexDirection: 'row', alignItems: 'center', backgroundColor: C.capsuleDark,
     borderRadius: 26, paddingHorizontal: 20, paddingVertical: 10, gap: 12,
+    flexShrink: 1,
   },
   timeText: { color: '#fff', fontSize: 16, fontWeight: '600' },
   infoBtn: {
     width: 26, height: 26, borderRadius: 13, backgroundColor: 'rgba(255,255,255,0.14)',
     alignItems: 'center', justifyContent: 'center',
+    flexShrink: 0,
   },
   infoGlyph: { color: C.textDim, fontSize: 13, fontWeight: '700', fontStyle: 'italic' },
   doneTitle: { color: '#fff', fontSize: 26, fontWeight: '800', marginBottom: 28 },

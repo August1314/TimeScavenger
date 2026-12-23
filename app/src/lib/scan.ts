@@ -7,6 +7,7 @@ import {
   requestPermissionsAsync,
   type AssetMetadata,
 } from 'expo-media-library';
+import { Platform } from 'react-native';
 import { upsertMedia, type MediaRow } from '../db/repo';
 import { classifyAsset, type AssetMetaLite } from './classify';
 
@@ -73,6 +74,41 @@ export interface ImportResult {
 }
 
 /**
+ * Android：assetId → 文件夹名映射。
+ * 不用 Album.getAll（其底层查 content://media/external/files，ColorOS 实测
+ * 抛 UnsupportedOperationException 致枚举恒空）——改走 legacy getAssetsAsync，
+ * 从 asset.file 绝对路径取末段目录名（与 MediaStore bucket_display_name 一致，
+ * 如 /storage/emulated/0/DCIM/Camera/x.jpg → "Camera"）。
+ * iOS 不调用（恒空 Map → bucket null）。
+ */
+export async function collectAndroidBuckets(): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  try {
+    const ML = require('expo-media-library');
+    let after: string | undefined;
+    let hasNext = true;
+    while (hasNext) {
+      const page = await ML.getAssetsAsync({
+        mediaType: ML.MediaType?.photo ?? 'photo',
+        first: 1000,
+        ...(after ? { after } : {}),
+      });
+      for (const edge of page.edges) {
+        const node = edge.node;
+        const parts = String(node.file ?? '').split('/');
+        const folder = parts[parts.length - 2] ?? '';
+        if (folder && node.id) map.set(node.id, folder);
+      }
+      after = page.page_info?.end_cursor;
+      hasNext = Boolean(page.has_next);
+    }
+  } catch {
+    // 采集不可用 → 全部无 bucket，菜单只剩"全部"（COALESCE 保住旧值）
+  }
+  return map;
+}
+
+/**
  * 增量导入：一次拉全量轻量元数据（image+video），分批 upsert 并回报进度。
  * upsert 保留已读时间戳（Task 2 语义），重复调用安全。
  */
@@ -82,6 +118,7 @@ export async function startImport(onProgress: (done: number, total: number) => v
   const videos = await new Query().eq(AssetField.MEDIA_TYPE, MediaType.VIDEO).exeForMetadata();
   const all = [...images, ...videos];
   const total = all.length;
+  const bucketMap = Platform.OS === 'android' ? await collectAndroidBuckets() : new Map<string, string>();
 
   let imported = 0;
   let skipped = 0;
@@ -102,6 +139,7 @@ export async function startImport(onProgress: (done: number, total: number) => v
         width: m.width ?? 0,
         height: m.height ?? 0,
         creationDate: resolveCreationTime(m.creationTime, m.modificationTime),
+        bucket: bucketMap.get(m.id) ?? null,
         favorite: m.isFavorite,
         lastReviewedDate: null,
         lastLocallyReviewedDate: null,
